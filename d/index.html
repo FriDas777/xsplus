@@ -16,6 +16,7 @@
   var MAX_NETWORK_RECOVERIES = 5;      // restart loading after a fatal network error
   var MAX_MEDIA_RECOVERIES = 3;        // recoverMediaError() after a fatal decode error
   var errorLog = [];
+  var playerMode = 'hls.js';
   window.XSPLUS_ERRORS = errorLog;
 
   // 1. Pretend the TV can't play HLS natively -> XSmart switches to hls.js.
@@ -102,6 +103,7 @@
   }
 
   function watchVideo(hls, Hls, on) {
+    playerMode = 'hls.js';
     on.call(hls, Hls.Events.MANIFEST_PARSED, function (evt, data) {
       var levels = (data && data.levels) || [];
       var info = [];
@@ -111,34 +113,37 @@
         if (!isPlainAvc(levels[i].videoCodec)) { toNative(hls, 'video ' + levels[i].videoCodec); return; }
       }
     });
+    // Decide only once, on the first tracks report at the start of the film.
+    // hls.js repeats this event later (per fragment, sometimes audio-only);
+    // reacting to those switched good films to the TV player mid-way.
     on.call(hls, Hls.Events.BUFFER_CODECS, function (evt, data) {
       var video = data && data.video;
       var audio = data && data.audio;
-      if (!hls.__xsCodecsLogged) {
-        hls.__xsCodecsLogged = true;
-        logEvent('codecs v=' + (video ? video.codec + '/' + video.container : 'none') + ' a=' + (audio ? audio.codec : 'none'));
-      }
+      if (video) hls.__xsVideoOk = true;
+      if (hls.__xsCodecsDecided) return;
+      hls.__xsCodecsDecided = true;
+      logEvent('codecs v=' + (video ? video.codec + '/' + video.container : 'none') + ' a=' + (audio ? audio.codec : 'none'));
       // No video track found by hls.js (e.g. HEVC inside MPEG-TS) -> TV player.
       if (!video && audio) { toNative(hls, 'no video track'); return; }
       if (video && !isPlainAvc(video.codec)) toNative(hls, 'video ' + video.codec);
     });
-    // Last resort: time runs but no frame was ever decoded -> black picture.
-    var checked = false;
-    on.call(hls, Hls.Events.FRAG_BUFFERED, function () {
-      if (checked) return;
-      checked = true;
-      setTimeout(function () {
-        var media = hls.media;
-        if (!media || hls.__xsNative || media.currentTime < 2) { checked = false; return; }
-        var frames = media.webkitDecodedFrameCount;
-        if (media.videoWidth === 0 || frames === 0) toNative(hls, 'no picture');
-      }, 6000);
-    });
+    // Last resort, also only at the start: time runs, no frame decoded.
+    var startChecks = 0;
+    var MAX_START_CHECKS = 5;
+    var timer = setInterval(function () {
+      var media = hls.media;
+      if (hls.__xsNative || !media || startChecks >= MAX_START_CHECKS) { clearInterval(timer); return; }
+      if (media.currentTime < 2) return; // not playing yet
+      startChecks++;
+      if (media.videoWidth > 0 && media.webkitDecodedFrameCount !== 0) { clearInterval(timer); return; }
+      if (startChecks >= 3) { clearInterval(timer); toNative(hls, 'no picture'); }
+    }, 2000);
   }
 
   function toNative(hls, reason) {
     if (hls.__xsNative) return;
     hls.__xsNative = true;
+    playerMode = 'TV';
     logEvent('TV player: ' + reason);
     var media = hls.media;
     var url = hls.url;
@@ -157,7 +162,7 @@
 
   // 3. Buffer indicator in the top-right corner, only while a film is open.
   //    ?debug=1 adds player details and the last errors.
-  var DEBUG = /[?&]debug=1/.test(location.search);
+  var DEBUG = true;
 
   function bufferedAhead(v) {
     var ahead = 0;
@@ -191,7 +196,7 @@
     box.style.display = 'block';
     var text = 'Буфер ' + formatSeconds(bufferedAhead(v));
     if (DEBUG) {
-      text += ' | ' + (window.Hls ? 'hls.js' : 'TV') + (errorLog.length ? ' | ' + errorLog.join(', ') : '');
+      text += ' | ' + playerMode + (errorLog.length ? ' | ' + errorLog.join(', ') : '');
     }
     box.textContent = text;
   }, 1000);
