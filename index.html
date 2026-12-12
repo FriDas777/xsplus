@@ -91,7 +91,7 @@
 
   function logEvent(text) {
     errorLog.push(text);
-    if (errorLog.length > 6) errorLog.shift();
+    if (errorLog.length > 8) errorLog.shift();
   }
 
   // 2b. hls.js plays through the browser (MSE), which on this TV can't show
@@ -104,12 +104,17 @@
   function watchVideo(hls, Hls, on) {
     on.call(hls, Hls.Events.MANIFEST_PARSED, function (evt, data) {
       var levels = (data && data.levels) || [];
+      var info = [];
+      for (var j = 0; j < levels.length; j++) info.push((levels[j].height || '?') + 'p ' + (levels[j].videoCodec || '-') + '/' + (levels[j].audioCodec || '-'));
+      logEvent('levels ' + info.join(';') + ' audioTracks ' + ((data && data.audioTracks) ? data.audioTracks.length : 0));
       for (var i = 0; i < levels.length; i++) {
         if (!isPlainAvc(levels[i].videoCodec)) { toNative(hls, 'video ' + levels[i].videoCodec); return; }
       }
     });
     on.call(hls, Hls.Events.BUFFER_CODECS, function (evt, data) {
       var video = data && data.video;
+      var audio = data && data.audio;
+      logEvent('codecs v=' + (video ? video.codec + '/' + video.container : 'none') + ' a=' + (audio ? audio.codec : 'none'));
       if (video && !isPlainAvc(video.codec)) toNative(hls, 'video ' + video.codec);
     });
     // Last resort: time runs but no frame was ever decoded -> black picture.
