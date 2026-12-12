@@ -11,8 +11,12 @@
 (function () {
   var ORIGIN = 'https://r.xsmart.tv';
   var BUFFER_SECONDS = 300;            // how far ahead to download
-  var BUFFER_BYTES = 350 * 1000 * 1000; // memory cap for the forward buffer
-  var BACK_BUFFER_SECONDS = 30;        // keep a little behind for short rewinds
+  var BUFFER_BYTES = 150 * 1000 * 1000; // memory cap: TV SourceBuffer quota is small
+  var BACK_BUFFER_SECONDS = 20;        // keep a little behind for short rewinds
+  var MAX_NETWORK_RECOVERIES = 5;      // restart loading after a fatal network error
+  var MAX_MEDIA_RECOVERIES = 3;        // recoverMediaError() after a fatal decode error
+  var errorLog = [];
+  window.XSPLUS_ERRORS = errorLog;
 
   // 1. Pretend the TV can't play HLS natively -> XSmart switches to hls.js.
   var nativeCanPlay = HTMLMediaElement.prototype.canPlayType;
@@ -35,12 +39,56 @@
         c.maxBufferSize = BUFFER_BYTES;
         c.backBufferLength = BACK_BUFFER_SECONDS;
         c.startFragPrefetch = true;
+        c.fragLoadingMaxRetry = 8;
+        c.fragLoadingRetryDelay = 1000;
+        c.manifestLoadingMaxRetry = 4;
+        c.levelLoadingMaxRetry = 6;
       } catch (e) {}
+      try { guardErrors(value); } catch (e) {}
     }
   });
 
+  // 2a. XSmart stops the film on ANY hls.js error, even ones hls.js recovers
+  //     from by itself (a retried fragment, "buffer full"). Pass only fatal
+  //     errors to XSmart, and try to recover from those first.
+  function guardErrors(Hls) {
+    var proto = Hls.prototype;
+    var originalOn = proto.on;
+    proto.on = function (event, handler, context) {
+      if (event !== Hls.Events.ERROR || typeof handler !== 'function') {
+        return originalOn.apply(this, arguments);
+      }
+      var hls = this;
+      var netTries = 0;
+      var mediaTries = 0;
+      var guarded = function (evt, data) {
+        data = data || {};
+        errorLog.push((data.fatal ? 'FATAL ' : '') + data.type + ':' + data.details);
+        if (errorLog.length > 6) errorLog.shift();
+        if (!data.fatal) return; // hls.js handles it itself
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netTries < MAX_NETWORK_RECOVERIES) {
+          netTries++;
+          setTimeout(function () { try { hls.startLoad(); } catch (e) {} }, 1500 * netTries);
+          return;
+        }
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaTries < MAX_MEDIA_RECOVERIES) {
+          mediaTries++;
+          try {
+            if (mediaTries === 2) hls.swapAudioCodec();
+            hls.recoverMediaError();
+          } catch (e) {}
+          return;
+        }
+        handler.call(this, evt, data);
+      };
+      // successful loading resets the recovery counters
+      originalOn.call(hls, Hls.Events.FRAG_BUFFERED, function () { netTries = 0; mediaTries = 0; });
+      return originalOn.call(this, event, guarded, context);
+    };
+  }
+
   // 3. Optional on-screen indicator: add ?debug=1 to the address.
-  if (/[?&]debug=1/.test(location.search)) {
+  if (true) {
     setInterval(function () {
       var v = document.querySelector('video');
       var box = document.getElementById('xsplus-debug');
@@ -56,7 +104,8 @@
           if (v.buffered.start(i) <= v.currentTime + 0.5 && v.buffered.end(i) > v.currentTime) ahead = v.buffered.end(i) - v.currentTime;
         }
       }
-      box.textContent = 'hls.js:' + (window.Hls ? 'on' : 'off') + ' | buffer ' + Math.round(ahead) + 's' + (v && v.paused ? ' | pause' : '');
+      box.textContent = 'hls.js:' + (window.Hls ? 'on' : 'off') + ' | buffer ' + Math.round(ahead) + 's' + (v && v.paused ? ' | pause' : '') +
+        (errorLog.length ? ' | ' + errorLog.join(', ') : '');
     }, 1000);
   }
 
