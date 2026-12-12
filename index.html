@@ -40,7 +40,7 @@
   });
 
   // 3. Optional on-screen indicator: add ?debug=1 to the address.
-  if (/[?&]debug=1/.test(location.search)) {
+  if (/[?&]debug=1/.test(location.search) || /\/d\/?$/.test(location.pathname)) {
     setInterval(function () {
       var v = document.querySelector('video');
       var box = document.getElementById('xsplus-debug');
