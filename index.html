@@ -63,8 +63,9 @@
       var mediaTries = 0;
       var guarded = function (evt, data) {
         data = data || {};
-        errorLog.push((data.fatal ? 'FATAL ' : '') + data.type + ':' + data.details);
-        if (errorLog.length > 6) errorLog.shift();
+        if (hls.__xsNative) return;
+        logEvent((data.fatal ? 'FATAL ' : '') + data.type + ':' + data.details);
+        if (/codec/i.test(String(data.details))) { toNative(hls, 'codec error'); return; }
         if (!data.fatal) return; // hls.js handles it itself
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netTries < MAX_NETWORK_RECOVERIES) {
           netTries++;
@@ -83,8 +84,65 @@
       };
       // successful loading resets the recovery counters
       originalOn.call(hls, Hls.Events.FRAG_BUFFERED, function () { netTries = 0; mediaTries = 0; });
+      watchVideo(hls, Hls, originalOn);
       return originalOn.call(this, event, guarded, context);
     };
+  }
+
+  function logEvent(text) {
+    errorLog.push(text);
+    if (errorLog.length > 6) errorLog.shift();
+  }
+
+  // 2b. hls.js plays through the browser (MSE), which on this TV can't show
+  //     some video formats (HEVC / Dolby Vision): sound plays, picture is black.
+  //     The TV's own player can. Hand such films back to it.
+  function isPlainAvc(codec) {
+    return !codec || /^avc/i.test(String(codec));
+  }
+
+  function watchVideo(hls, Hls, on) {
+    on.call(hls, Hls.Events.MANIFEST_PARSED, function (evt, data) {
+      var levels = (data && data.levels) || [];
+      for (var i = 0; i < levels.length; i++) {
+        if (!isPlainAvc(levels[i].videoCodec)) { toNative(hls, 'video ' + levels[i].videoCodec); return; }
+      }
+    });
+    on.call(hls, Hls.Events.BUFFER_CODECS, function (evt, data) {
+      var video = data && data.video;
+      if (video && !isPlainAvc(video.codec)) toNative(hls, 'video ' + video.codec);
+    });
+    // Last resort: time runs but no frame was ever decoded -> black picture.
+    var checked = false;
+    on.call(hls, Hls.Events.FRAG_BUFFERED, function () {
+      if (checked) return;
+      checked = true;
+      setTimeout(function () {
+        var media = hls.media;
+        if (!media || hls.__xsNative || media.currentTime < 2) { checked = false; return; }
+        var frames = media.webkitDecodedFrameCount;
+        if (media.videoWidth === 0 || frames === 0) toNative(hls, 'no picture');
+      }, 6000);
+    });
+  }
+
+  function toNative(hls, reason) {
+    if (hls.__xsNative) return;
+    hls.__xsNative = true;
+    logEvent('TV player: ' + reason);
+    var media = hls.media;
+    var url = hls.url;
+    var position = media ? media.currentTime : 0;
+    try { hls.destroy(); } catch (e) {}
+    if (!media || !url) return;
+    var seek = function () {
+      media.removeEventListener('loadedmetadata', seek);
+      if (position > 1) { try { media.currentTime = position; } catch (e) {} }
+    };
+    media.addEventListener('loadedmetadata', seek);
+    media.src = url;
+    var playing = media.play();
+    if (playing && playing.catch) playing.catch(function () {});
   }
 
   // 3. Optional on-screen indicator: add ?debug=1 to the address.
