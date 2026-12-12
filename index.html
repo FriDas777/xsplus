@@ -114,7 +114,12 @@
     on.call(hls, Hls.Events.BUFFER_CODECS, function (evt, data) {
       var video = data && data.video;
       var audio = data && data.audio;
-      logEvent('codecs v=' + (video ? video.codec + '/' + video.container : 'none') + ' a=' + (audio ? audio.codec : 'none'));
+      if (!hls.__xsCodecsLogged) {
+        hls.__xsCodecsLogged = true;
+        logEvent('codecs v=' + (video ? video.codec + '/' + video.container : 'none') + ' a=' + (audio ? audio.codec : 'none'));
+      }
+      // No video track found by hls.js (e.g. HEVC inside MPEG-TS) -> TV player.
+      if (!video && audio) { toNative(hls, 'no video track'); return; }
       if (video && !isPlainAvc(video.codec)) toNative(hls, 'video ' + video.codec);
     });
     // Last resort: time runs but no frame was ever decoded -> black picture.
