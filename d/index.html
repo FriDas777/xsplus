@@ -156,14 +156,14 @@
   }
 
   // 3. Optional on-screen indicator: add ?debug=1 to the address.
-  if (true) {
+  if (/[?&]debug=1/.test(location.search)) {
     setInterval(function () {
       var v = document.querySelector('video');
       var box = document.getElementById('xsplus-debug');
       if (!box) {
         box = document.createElement('div');
         box.id = 'xsplus-debug';
-        box.style.cssText = 'position:fixed;top:8px;right:8px;z-index:99999;background:rgba(0,0,0,.7);color:#7CFC00;font:16px monospace;max-width:60%;white-space:normal;padding:6px 10px';
+        box.style.cssText = 'position:fixed;top:8px;right:8px;z-index:99999;background:rgba(0,0,0,.7);color:#7CFC00;font:22px monospace;padding:6px 10px';
         document.body && document.body.appendChild(box);
       }
       var ahead = 0;
