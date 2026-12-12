@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>XSMART+</title>
+<script>
+/*
+ * XSMART+ : opens the regular XSmart, but forces its built-in hls.js player
+ * (instead of the TV's native one) and gives it a big forward buffer.
+ */
+(function () {
+  var ORIGIN = 'https://r.xsmart.tv';
+  var BUFFER_SECONDS = 300;            // how far ahead to download
+  var BUFFER_BYTES = 350 * 1000 * 1000; // memory cap for the forward buffer
+  var BACK_BUFFER_SECONDS = 30;        // keep a little behind for short rewinds
+
+  // 1. Pretend the TV can't play HLS natively -> XSmart switches to hls.js.
+  var nativeCanPlay = HTMLMediaElement.prototype.canPlayType;
+  HTMLMediaElement.prototype.canPlayType = function (type) {
+    if (/mpegurl/i.test(String(type))) return '';
+    return nativeCanPlay.call(this, type);
+  };
+
+  // 2. When hls.js loads, raise its buffer limits before XSmart creates a player.
+  var hlsClass;
+  Object.defineProperty(window, 'Hls', {
+    configurable: true,
+    get: function () { return hlsClass; },
+    set: function (value) {
+      hlsClass = value;
+      try {
+        var c = value.DefaultConfig;
+        c.maxBufferLength = BUFFER_SECONDS;
+        c.maxMaxBufferLength = BUFFER_SECONDS * 2;
+        c.maxBufferSize = BUFFER_BYTES;
+        c.backBufferLength = BACK_BUFFER_SECONDS;
+        c.startFragPrefetch = true;
+      } catch (e) {}
+    }
+  });
+
+  // 3. Optional on-screen indicator: add ?debug=1 to the address.
+  if (/[?&]debug=1/.test(location.search)) {
+    setInterval(function () {
+      var v = document.querySelector('video');
+      var box = document.getElementById('xsplus-debug');
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'xsplus-debug';
+        box.style.cssText = 'position:fixed;top:8px;right:8px;z-index:99999;background:rgba(0,0,0,.7);color:#7CFC00;font:22px monospace;padding:6px 10px';
+        document.body && document.body.appendChild(box);
+      }
+      var ahead = 0;
+      if (v && v.buffered) {
+        for (var i = 0; i < v.buffered.length; i++) {
+          if (v.buffered.start(i) <= v.currentTime + 0.5 && v.buffered.end(i) > v.currentTime) ahead = v.buffered.end(i) - v.currentTime;
+        }
+      }
+      box.textContent = 'hls.js:' + (window.Hls ? 'on' : 'off') + ' | buffer ' + Math.round(ahead) + 's' + (v && v.paused ? ' | pause' : '');
+    }, 1000);
+  }
+
+  // 4. Load the real XSmart page and write it into this document while it is
+  //    still being parsed, so its scripts and load events run exactly as usual.
+  var xhr = new XMLHttpRequest();
+  xhr.open('GET', ORIGIN + '/', false);
+  xhr.send(null);
+  if (xhr.status !== 200) {
+    document.write('<p style="color:#fff;font:32px sans-serif">XSmart не отвечает (' + xhr.status + '). Попробуйте позже.</p>');
+    return;
+  }
+  var html = xhr.responseText
+    .replace(/<title>[\s\S]*?<\/title>/i, '')
+    .replace(/(src|href)=(["'])\/\/r\.xsmart\.tv/g, '$1=$2' + ORIGIN)
+    .replace(/(src|href)=(["'])\/(?!\/)/g, '$1=$2' + ORIGIN + '/')
+    .replace(/href=(["'])favicon\.ico/g, 'href=$1' + ORIGIN + '/favicon.ico');
+  document.write(html);
+})();
+</script>
+</head>
+<body></body>
+</html>
