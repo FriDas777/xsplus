@@ -162,7 +162,7 @@
 
   // 3. Buffer indicator in the top-right corner, only while a film is open.
   //    ?debug=1 adds player details and the last errors.
-  var DEBUG = true;
+  var DEBUG = /[?&]debug=1/.test(location.search);
 
   function bufferedAhead(v) {
     var ahead = 0;
