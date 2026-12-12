@@ -155,27 +155,46 @@
     if (playing && playing.catch) playing.catch(function () {});
   }
 
-  // 3. Optional on-screen indicator: add ?debug=1 to the address.
-  if (/[?&]debug=1/.test(location.search)) {
-    setInterval(function () {
-      var v = document.querySelector('video');
-      var box = document.getElementById('xsplus-debug');
-      if (!box) {
-        box = document.createElement('div');
-        box.id = 'xsplus-debug';
-        box.style.cssText = 'position:fixed;top:8px;right:8px;z-index:99999;background:rgba(0,0,0,.7);color:#7CFC00;font:22px monospace;padding:6px 10px';
-        document.body && document.body.appendChild(box);
-      }
-      var ahead = 0;
-      if (v && v.buffered) {
-        for (var i = 0; i < v.buffered.length; i++) {
-          if (v.buffered.start(i) <= v.currentTime + 0.5 && v.buffered.end(i) > v.currentTime) ahead = v.buffered.end(i) - v.currentTime;
-        }
-      }
-      box.textContent = 'hls.js:' + (window.Hls ? 'on' : 'off') + ' | buffer ' + Math.round(ahead) + 's' + (v && v.paused ? ' | pause' : '') +
-        (errorLog.length ? ' | ' + errorLog.join(', ') : '');
-    }, 1000);
+  // 3. Buffer indicator in the top-right corner, only while a film is open.
+  //    ?debug=1 adds player details and the last errors.
+  var DEBUG = /[?&]debug=1/.test(location.search);
+
+  function bufferedAhead(v) {
+    var ahead = 0;
+    for (var i = 0; i < v.buffered.length; i++) {
+      if (v.buffered.start(i) <= v.currentTime + 0.5 && v.buffered.end(i) > v.currentTime) ahead = v.buffered.end(i) - v.currentTime;
+    }
+    return ahead;
   }
+
+  function formatSeconds(total) {
+    total = Math.round(total);
+    if (total < 60) return total + ' с';
+    var sec = total % 60;
+    return Math.floor(total / 60) + ':' + (sec < 10 ? '0' : '') + sec;
+  }
+
+  setInterval(function () {
+    if (!document.body) return;
+    var v = document.querySelector('video');
+    var box = document.getElementById('xsplus-buffer');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'xsplus-buffer';
+      box.style.cssText = 'position:fixed;top:12px;right:16px;z-index:99999;color:rgba(255,255,255,.75);' +
+        'background:rgba(0,0,0,.35);border-radius:6px;padding:4px 10px;font:18px sans-serif;pointer-events:none;' +
+        (DEBUG ? 'max-width:60%;' : 'white-space:nowrap;');
+      document.body.appendChild(box);
+    }
+    var filmOpen = v && v.offsetWidth > 0 && v.duration > 0;
+    if (!filmOpen) { box.style.display = 'none'; return; }
+    box.style.display = 'block';
+    var text = 'Буфер ' + formatSeconds(bufferedAhead(v));
+    if (DEBUG) {
+      text += ' | ' + (window.Hls ? 'hls.js' : 'TV') + (errorLog.length ? ' | ' + errorLog.join(', ') : '');
+    }
+    box.textContent = text;
+  }, 1000);
 
   // 4. Load the real XSmart page and write it into this document while it is
   //    still being parsed, so its scripts and load events run exactly as usual.
